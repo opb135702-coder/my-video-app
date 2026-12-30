@@ -2,14 +2,17 @@ import os
 import re
 import asyncio
 import subprocess
-import threading
 import requests
-import flet as ft
+import streamlit as st
 import edge_tts
 import imageio_ffmpeg
 
+st.set_page_config(page_title="RizMedia AI Video Studio", layout="wide")
+st.title("RizMedia Style AI Video Studio (Web)")
+st.caption("Real Visuals • Neural Voice • Auto Video Length • Zero API Keys")
+
 OUTPUT_AUDIO = "voiceover.mp3"
-OUTPUT_VIDEO = "riz_studio_final.mp4"
+OUTPUT_VIDEO = "riz_studio_web.mp4"
 TEMP_DIR = "temp_visuals"
 
 VOICES = {
@@ -23,7 +26,7 @@ VOICES = {
     "Swara (Hindi - Female)": "hi-IN-SwaraNeural",
 }
 
-def fetch_free_images(query, limit=6):
+def fetch_free_images(query, limit=8):
     os.makedirs(TEMP_DIR, exist_ok=True)
     for old in os.listdir(TEMP_DIR):
         try:
@@ -31,7 +34,7 @@ def fetch_free_images(query, limit=6):
         except Exception:
             pass
 
-    headers = {"User-Agent": "LuminaRizStudio/1.0 (DesktopApp)"}
+    headers = {"User-Agent": "RizStudioWeb/2.0 (EducationalApp)"}
     url = "https://wikimedia.org"
     params = {
         "action": "query",
@@ -67,88 +70,44 @@ def extract_keywords(script_text):
     words = re.findall(r"\b[A-Za-z]{4,}\b", script_text)
     stop = {"this", "that", "with", "from", "have", "were", "they", "their", "about", "there", "which"}
     filtered = [w for w in words if w.lower() not in stop]
-    return " ".join(filtered[:4]) if filtered else "nature mountains landscape"
+    return " ".join(filtered[:4]) if filtered else "cinematic landscape mountains"
 
-def main(page: ft.Page):
-    page.title = "Lumina / RizMedia Style Studio (Zero API)"
-    page.theme_mode = ft.ThemeMode.DARK
-    page.bgcolor = "#0F1117"
-    page.padding = 20
-    page.window.width = 1200
-    page.window.height = 800
+async def generate_voice(text, voice_id, rate_str):
+    communicate = edge_tts.Communicate(text, voice_id, rate=rate_str)
+    await communicate.save(OUTPUT_AUDIO)
 
-    status_text = ft.Text("Ready! Paste your script below and click Generate Video.", color="#94A3B8", size=14)
-    progress_ring = ft.ProgressRing(visible=False, width=20, height=20, stroke_width=2)
+topic = st.text_input("Visual Topic (English)", placeholder="e.g. Taj Mahal, Ancient Rome, Black Holes")
+script = st.text_area("Full Script", height=180, placeholder="Write or paste your full script here...")
 
-    topic_input = ft.TextField(
-        label="Visual Search Topic (e.g. Taj Mahal, Space, Alexander, Nature)",
-        hint_text="Type main topic for real photos (English words give best results)...",
-        border_color="#2D3748",
-        bgcolor="#161B26",
-    )
+col1, col2, col3 = st.columns(3)
+with col1:
+    voice_choice = st.selectbox("Neural Voice", list(VOICES.keys()))
+with col2:
+    speed_choice = st.selectbox("Voice Speed", ["-10% (Dramatic Slow)", "+0% (Natural)", "+12% (Fast Shorts)"], index=1)
+with col3:
+    aspect_choice = st.selectbox("Video Format", ["16:9 (YouTube Long Form)", "9:16 (Shorts / Reels / TikTok)"])
 
-    script_input = ft.TextField(
-        label="Full Video Script (10 seconds to 15 minutes)",
-        multiline=True,
-        min_lines=10,
-        max_lines=15,
-        hint_text="Paste your full script here—video length automatically matches your script...",
-        border_color="#2D3748",
-        bgcolor="#161B26",
-    )
+if st.button("Generate Video", type="primary", use_container_width=True):
+    if not script.strip():
+        st.warning("Please enter a script first!")
+    else:
+        with st.spinner("Step 1/3: Generating realistic neural voiceover..."):
+            rate_val = speed_choice.split(" ")[0]
+            asyncio.run(generate_voice(script.strip(), VOICES[voice_choice], rate_val))
 
-    voice_dropdown = ft.Dropdown(
-        label="Realistic Neural Voice (100% Free)",
-        options=[ft.dropdown.Option(k) for k in VOICES.keys()],
-        value="Andrew (Male - Realistic Documentary)",
-        border_color="#2D3748",
-        bgcolor="#161B26",
-    )
-
-    aspect_dropdown = ft.Dropdown(
-        label="Aspect Ratio",
-        options=[
-            ft.dropdown.Option("16:9 (YouTube / Documentary)"),
-            ft.dropdown.Option("9:16 (Shorts / Reels)"),
-        ],
-        value="16:9 (YouTube / Documentary)",
-        border_color="#2D3748",
-        bgcolor="#161B26",
-    )
-
-    async def generate_voice(text, voice_id):
-        communicate = edge_tts.Communicate(text, voice_id)
-        await communicate.save(OUTPUT_AUDIO)
-
-    def build_video_pipeline():
-        try:
-            script = (script_input.value or "").strip()
-            if not script:
-                status_text.value = "Please paste or type a script first."
-                progress_ring.visible = False
-                page.update()
-                return
-
-            status_text.value = "Step 1/3: Generating realistic human voiceover..."
-            page.update()
-            asyncio.run(generate_voice(script, VOICES[voice_dropdown.value]))
-
-            query = (topic_input.value or "").strip() or extract_keywords(script)
-            status_text.value = f"Step 2/3: Downloading real visuals for '{query}'..."
-            page.update()
+        query = topic.strip() or extract_keywords(script)
+        with st.spinner(f"Step 2/3: Downloading real visuals for '{query}'..."):
             image_paths = fetch_free_images(query, limit=8)
 
-            status_text.value = "Step 3/3: Rendering smooth-zoom MP4 video (matching exact audio length)..."
-            page.update()
-
+        with st.spinner("Step 3/3: Rendering smooth-zoom MP4 video..."):
             ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-            is_vertical = "9:16" in (aspect_dropdown.value or "")
+            is_vertical = "9:16" in aspect_choice
             w, h = (720, 1280) if is_vertical else (1280, 720)
 
             if image_paths:
                 list_file = os.path.join(TEMP_DIR, "slides.txt")
                 with open(list_file, "w", encoding="utf-8") as f:
-                    for _ in range(40):
+                    for _ in range(50):
                         for img in image_paths:
                             abs_img = os.path.abspath(img).replace("\\", "/")
                             f.write(f"file '{abs_img}'\n")
@@ -177,49 +136,8 @@ def main(page: ft.Page):
                 ]
 
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            abs_out = os.path.abspath(OUTPUT_VIDEO)
-            status_text.value = f"Done! Saved at: {abs_out}"
-            os.startfile(abs_out)
-        except Exception as ex:
-            status_text.value = f"Error: {str(ex)}"
-        finally:
-            progress_ring.visible = False
-            page.update()
 
-    def on_generate(e):
-        progress_ring.visible = True
-        status_text.value = "Starting 1-Tap AI Video Automation..."
-        page.update()
-        threading.Thread(target=build_video_pipeline, daemon=True).start()
-
-    sidebar = ft.Container(
-        expand=True,
-        bgcolor="#161B26",
-        border_radius=12,
-        padding=24,
-        content=ft.Column(
-            controls=[
-                ft.Text("1-Tap AI Video Studio (RizMedia Style)", size=24, weight=ft.FontWeight.BOLD, color="#38BDF8"),
-                ft.Text("Real Visuals + Realistic Neural Voice • 100% Free (Zero API Keys)", size=13, color="#94A3B8"),
-                ft.Divider(color="#2D3748"),
-                topic_input,
-                script_input,
-                ft.Row([ft.Expanded(voice_dropdown), ft.Expanded(aspect_dropdown)], spacing=12),
-                ft.ElevatedButton(
-                    "Generate Video (Auto Length + Auto Play)",
-                    icon=ft.Icons.AUTO_AWESOME,
-                    on_click=on_generate,
-                    bgcolor="#0284C7",
-                    color="#FFFFFF",
-                    height=48,
-                ),
-                ft.Row([progress_ring, ft.Expanded(status_text)]),
-            ],
-            spacing=14,
-            scroll=ft.ScrollMode.AUTO,
-        ),
-    )
-
-    page.add(sidebar)
-
-ft.run(main)
+        st.success("Your video is ready!")
+        st.video(OUTPUT_VIDEO)
+        with open(OUTPUT_VIDEO, "rb") as vf_file:
+            st.download_button("Download MP4 Video", vf_file, file_name="riz_studio_video.mp4", mime="video/mp4")
